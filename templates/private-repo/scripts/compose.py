@@ -70,22 +70,31 @@ def tag_overlap(item_tags, wanted_tags):
 
 
 def select_entries(entries, cfg):
-    """按配方选择条目：include-all / ids / tags"""
+    """按配方选择条目：include-all / ids / tags；order 指定章节内自定义顺序"""
     if not entries:
         return []
     if cfg is None or cfg.get("include") == "all":
-        return list(entries)
-    ids = cfg.get("ids")
-    tags = cfg.get("tags")
-    result = []
-    for e in entries:
-        if ids is not None:
-            if e.get("id") in ids:
-                result.append(e)
-            continue
-        if tag_overlap(e.get("tags"), tags):
-            result.append(e)
-    return result
+        selected = list(entries)
+    else:
+        ids = cfg.get("ids")
+        tags = cfg.get("tags")
+        selected = []
+        for e in entries:
+            if ids is not None:
+                if e.get("id") in ids:
+                    selected.append(e)
+                continue
+            if tag_overlap(e.get("tags"), tags):
+                selected.append(e)
+    # 章节内自定义顺序（定制页拖拽）：order 中的条目按列表顺序在前，
+    # 未列出的条目按信息库全局顺序追加在后；order 中的无效 id 忽略。
+    order = [i for i in (cfg or {}).get("order") or [] if isinstance(i, str)]
+    if not order:
+        return selected
+    rank = {}
+    for i, eid in enumerate(order):
+        rank.setdefault(eid, i)
+    return sorted(selected, key=lambda e: rank.get(e.get("id"), len(order)))
 
 
 def collect_achievements(entry, wanted_tags):

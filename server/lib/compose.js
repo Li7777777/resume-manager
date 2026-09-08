@@ -64,18 +64,29 @@ function tagOverlap(itemTags, wanted) {
 
 function selectEntries(entries, cfg) {
   if (!entries || entries.length === 0) return []
-  if (!cfg || cfg.include === 'all') return [...entries]
-  const ids = cfg.ids
-  const tags = cfg.tags
-  const result = []
-  for (const e of entries) {
-    if (Array.isArray(ids)) {
-      if (ids.includes(e.id)) result.push(e)
-      continue
+  let selected
+  if (!cfg || cfg.include === 'all') {
+    selected = [...entries]
+  } else {
+    const ids = cfg.ids
+    const tags = cfg.tags
+    selected = []
+    for (const e of entries) {
+      if (Array.isArray(ids)) {
+        if (ids.includes(e.id)) selected.push(e)
+        continue
+      }
+      if (tagOverlap(e.tags, tags)) selected.push(e)
     }
-    if (tagOverlap(e.tags, tags)) result.push(e)
   }
-  return result
+  // 章节内自定义顺序（定制页拖拽）：order 中的条目按列表顺序在前，
+  // 未列出的条目按信息库全局顺序追加在后；order 中的无效 id 忽略。
+  const order = Array.isArray(cfg?.order) ? cfg.order.filter((id) => typeof id === 'string') : []
+  if (order.length === 0) return selected
+  const rank = new Map()
+  for (const id of order) if (!rank.has(id)) rank.set(id, rank.size)
+  // sort 稳定：未列出的条目保持数据文件里的相对顺序排在末尾
+  return [...selected].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length))
 }
 
 function collectAchievements(entry, wanted) {

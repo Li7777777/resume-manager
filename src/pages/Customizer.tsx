@@ -52,6 +52,8 @@ interface Section {
   mode: 'all' | 'ids' | 'tags'
   ids?: string[]
   tags?: string[]
+  // 章节内自定义条目顺序（拖拽产生）；优先于信息库全局顺序，未列出的条目按全局顺序追加
+  order?: string[]
 }
 
 interface ResumeType {
@@ -375,9 +377,10 @@ function sectionsFromVariant(variant?: Variant): Section[] {
     .map((key) => {
       const block = variant.blocks?.[key]
       if (!block) return null
-      if (block.include === 'all' || block.include === 'true' || block.include === true) return { key, mode: 'all' as const }
-      if (Array.isArray(block.ids)) return { key, mode: 'ids' as const, ids: [...block.ids] }
-      if (Array.isArray(block.tags)) return { key, mode: 'tags' as const, tags: [...block.tags] }
+      const order = Array.isArray(block.order) && block.order.length ? { order: [...block.order] } : {}
+      if (block.include === 'all' || block.include === 'true' || block.include === true) return { key, mode: 'all' as const, ...order }
+      if (Array.isArray(block.ids)) return { key, mode: 'ids' as const, ids: [...block.ids], ...order }
+      if (Array.isArray(block.tags)) return { key, mode: 'tags' as const, tags: [...block.tags], ...order }
       return null
     })
     .filter(Boolean) as Section[]
@@ -418,6 +421,7 @@ interface DragData {
 
 const DND_MIME = 'application/x-rm-item'
 const DND_REORDER_MIME = 'application/x-rm-section-reorder'
+const DND_ENTRY_REORDER_MIME = 'application/x-rm-entry-reorder'
 
 export default function Customizer() {
   const toast = useToast()
@@ -446,6 +450,8 @@ export default function Customizer() {
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null)
   const [reorderOverKey, setReorderOverKey] = useState<string | null>(null)
   const [reorderSide, setReorderSide] = useState<'before' | 'after'>('before')
+  const [entryDrag, setEntryDrag] = useState<{ key: string; id: string } | null>(null)
+  const [entryOver, setEntryOver] = useState<{ key: string; id: string; side: 'before' | 'after' } | null>(null)
   const [workspaceMode, setWorkspaceMode] = useState<'visual' | 'yaml'>('visual')
   const [yamlDirty, setYamlDirty] = useState(false)
   const [yamlRevision, setYamlRevision] = useState(0)
@@ -520,6 +526,7 @@ export default function Customizer() {
     ...section,
     ...(section.ids ? { ids: [...section.ids] } : {}),
     ...(section.tags ? { tags: [...section.tags] } : {}),
+    ...(section.order ? { order: [...section.order] } : {}),
   }))
 
   const applyRememberedVariant = (
@@ -792,6 +799,13 @@ export default function Customizer() {
       }
       return
     }
+    if (types.includes(DND_ENTRY_REORDER_MIME)) {
+      // 章节内条目排序：仅在源章节自身的卡片上放行，落到卡片空白处 = 移到末尾
+      if (!entryDrag || entryDrag.key !== itemId.slice(8)) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      return
+    }
     if (types.includes(DND_MIME)) {
       event.preventDefault()
       event.stopPropagation()
@@ -810,6 +824,23 @@ export default function Customizer() {
       applyReorder(reorderKey, itemId, side)
       resetDrag()
       return
+    }
+    // 章节内条目排序：拖到卡片空白处 = 移到该章节末尾
+    const targetSection = sections.find((item) => item.key === itemId.slice(8))
+    if (targetSection) {
+      try {
+        const entryReorder = JSON.parse(event.dataTransfer.getData(DND_ENTRY_REORDER_MIME))
+        if (entryReorder?.key === targetSection.key && entryReorder.id) {
+          const ids = resolvedSectionIds(targetSection)
+          const lastId = ids[ids.length - 1]
+          if (lastId && lastId !== entryReorder.id) reorderSectionEntries(targetSection, entryReorder.id, lastId, 'after')
+          setEntryDrag(null)
+          setEntryOver(null)
+          return
+        }
+      } catch {
+        /* 非条目排序拖拽 */
+      }
     }
     const data = parseDrop(event)
     if (data) applyDrop(data)
@@ -969,6 +1000,88 @@ export default function Customizer() {
     }
     return result
   }, [sections, entries])
+
+  // 章节条目解析顺序：order 中的条目按列表顺序在前，未列出的按信息库全局顺序追加
+  // （与组合引擎 selectEntries 的 order 语义一致）。ids 模式保留原始选中列表（含已失效 id，可移除）。
+  const resolvedSectionIds = (section: Section): string[] => {
+    const selected = section.mode === 'ids'
+      ? [...(section.ids || [])]
+      : listOf(section.key)
+        .filter((entry) => {
+          if (!entry.id) return false
+          if (section.mode === 'tags') {
+            return ((entry.tags as string[] | undefined) || []).some((t) => (section.tags || []).includes(t))
+          }
+          return true
+        })
+        .map((entry) => entry.id!)
+    const ordered = (section.order || []).filter((id) => selected.includes(id))
+    const rest = selected.filter((id) => !ordered.includes(id))
+    return [...ordered, ...rest]
+  }
+
+  const reorderSectionEntries = (section: Section, fromId: string, toId: string, side: 'before' | 'after') => {
+    const ids = resolvedSectionIds(section)
+    const from = ids.indexOf(fromId)
+    const to = ids.indexOf(toId)
+    if (from < 0 || to < 0 || from === to) return
+    const next = [...ids]
+    const [moved] = next.splice(from, 1)
+    const target = next.indexOf(toId)
+    if (target < 0) return
+    next.splice(target + (side === 'after' ? 1 : 0), 0, moved)
+    commit(sections.map((item) => {
+      if (item !== section) return item
+      // ids 模式同步重排选中列表，保证选中集合与展示顺序一致
+      return item.mode === 'ids' ? { ...item, order: [...next], ids: [...next] } : { ...item, order: [...next] }
+    }))
+  }
+
+  const clearSectionOrder = (section: Section) => {
+    commit(sections.map((item) => (item === section ? { ...item, order: undefined } : item)))
+  }
+
+  const removeSectionEntry = (section: Section, id: string) => {
+    commit(sections.map((item) => (item === section
+      ? {
+          ...item,
+          ids: (item.ids || []).filter((value) => value !== id),
+          order: (item.order || []).filter((value) => value !== id),
+        }
+      : item)))
+  }
+
+  const onEntryChipDragStart = (sectionKey: string, id: string) => (event: React.DragEvent) => {
+    if (!canEditVisual) return
+    event.stopPropagation() // 避免触发整章拖拽
+    event.dataTransfer.setData(DND_ENTRY_REORDER_MIME, JSON.stringify({ key: sectionKey, id }))
+    event.dataTransfer.effectAllowed = 'move'
+    setEntryDrag({ key: sectionKey, id })
+  }
+
+  const onEntryChipDragOver = (sectionKey: string, id: string) => (event: React.DragEvent) => {
+    if (!canEditVisual || !entryDrag || entryDrag.key !== sectionKey || entryDrag.id === id) return
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    const side = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    setEntryOver({ key: sectionKey, id, side })
+  }
+
+  const onEntryChipDrop = (section: Section, id: string) => (event: React.DragEvent) => {
+    let data: { key?: string; id?: string } | null = null
+    try {
+      data = JSON.parse(event.dataTransfer.getData(DND_ENTRY_REORDER_MIME))
+    } catch {
+      data = null
+    }
+    if (!data || data.key !== section.key || !data.id) return // 其他拖拽交给章节卡片处理
+    event.preventDefault()
+    event.stopPropagation()
+    if (data.id !== id) reorderSectionEntries(section, data.id, id, entryOver?.id === id ? entryOver.side : 'before')
+    setEntryDrag(null)
+    setEntryOver(null)
+  }
 
   if (loading) return <Spinner label="加载简历定制…" />
 
@@ -1388,20 +1501,70 @@ export default function Customizer() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-1 pl-5">
                         {section.mode === 'all' ? (
                           <span className="text-[11px] text-zinc-500">展示该章节全部条目</span>
-                        ) : section.mode === 'ids' ? (
-                          (section.ids || []).map((id) => {
-                            const entry = layoutEntries.get(`${section.key}:${id}`)
-                            return (
-                              <span key={id} className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300">
-                                {entry ? entryTitle(section.key, entry) : id}
-                                <button type="button" draggable={false} aria-label={`移除${entry ? entryTitle(section.key, entry) : id}`} disabled={!canEditVisual} className="text-zinc-600 hover:text-red-400" onClick={() => commit(sections.map((item) => item === section ? { ...item, ids: (item.ids || []).filter((value) => value !== id) } : item))}><Trash2 size={10} /></button>
-                              </span>
-                            )
-                          })
-                        ) : (
+                        ) : section.mode === 'tags' ? (
                           (section.tags || []).map((tag) => <TagChip key={tag} tag={tag} />)
-                        )}
+                        ) : null}
                       </div>
+                      {section.key !== 'basics' && (() => {
+                        const resolvedIds = resolvedSectionIds(section)
+                        if (resolvedIds.length === 0) return null
+                        return (
+                          <div className="mt-1.5 border-t border-zinc-800/60 pl-5 pt-1.5">
+                            <div className="mb-1 flex items-center gap-2 text-[10px] text-zinc-600">
+                              <span>条目顺序（拖动调整，优先于信息库全局顺序）</span>
+                              {section.order?.length ? (
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  disabled={!canEditVisual}
+                                  onClick={() => clearSectionOrder(section)}
+                                  className="underline decoration-dotted transition hover:text-indigo-300 disabled:opacity-50"
+                                >
+                                  恢复全局顺序
+                                </button>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {resolvedIds.map((id, index) => {
+                                const entry = layoutEntries.get(`${section.key}:${id}`)
+                                const label = entry ? entryTitle(section.key, entry) : id
+                                const isEntryDragSource = entryDrag?.key === section.key && entryDrag.id === id
+                                const isEntryOver = entryOver?.key === section.key && entryOver.id === id
+                                return (
+                                  <span
+                                    key={id}
+                                    draggable={canEditVisual}
+                                    title="拖动调整顺序"
+                                    onDragStart={onEntryChipDragStart(section.key, id)}
+                                    onDragEnd={() => { setEntryDrag(null); setEntryOver(null) }}
+                                    onDragOver={onEntryChipDragOver(section.key, id)}
+                                    onDrop={onEntryChipDrop(section, id)}
+                                    className={`inline-flex cursor-grab items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 active:cursor-grabbing ${
+                                      isEntryDragSource ? 'opacity-40' : ''
+                                    } ${isEntryOver ? 'ring-2 ring-indigo-400/70' : ''}`}
+                                  >
+                                    <GripVertical size={10} className="shrink-0 text-zinc-600" />
+                                    <span className="text-[10px] tabular-nums text-zinc-500">{index + 1}</span>
+                                    <span className="max-w-[160px] truncate">{label}</span>
+                                    {section.mode === 'ids' && (
+                                      <button
+                                        type="button"
+                                        draggable={false}
+                                        aria-label={`移除${label}`}
+                                        disabled={!canEditVisual}
+                                        className="text-zinc-600 hover:text-red-400"
+                                        onClick={() => removeSectionEntry(section, id)}
+                                      >
+                                        <Trash2 size={10} />
+                                      </button>
+                                    )}
+                                  </span>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })()}
                     </div>
                   )
                 })}
