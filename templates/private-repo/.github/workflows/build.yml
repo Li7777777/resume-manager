@@ -14,6 +14,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Load shared information from main
+        if: startsWith(github.ref_name, 'resume/')
+        run: |
+          git fetch origin main --depth=1
+          for target in data assets tags.yml categories.yml; do
+            if git cat-file -e "origin/main:${target}" 2>/dev/null; then
+              git checkout origin/main -- "$target"
+            else
+              rm -rf "$target"
+            fi
+          done
+
       # 管理开关存 GitHub Actions 仓库变量，不写入简历数据仓文件。
       - name: Check PDF build switch
         id: switch

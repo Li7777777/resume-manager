@@ -69,13 +69,14 @@ export interface Variant {
   fonts?: ResumeFontSettings
   headlines?: string[]
   sectionOrder?: string[]
-  blocks?: Record<string, { include?: string | boolean; tags?: string[]; ids?: string[] }>
+  blocks?: Record<string, { include?: string | boolean; tags?: string[]; ids?: string[]; order?: string[] }>
   matched?: Record<string, number>
 }
 
 export interface GitFileStatus {
   path: string
   badge: 'added' | 'modified' | 'deleted' | 'untracked'
+  shared?: boolean
 }
 
 export interface Commit {
@@ -84,6 +85,7 @@ export interface Commit {
   message: string
   author: string
   timestamp: number
+  source?: 'main' | 'branch'
 }
 
 export interface ProjectStatus {

@@ -27,6 +27,8 @@ interface GitStatus {
   files?: GitFileStatus[]
   ahead?: number
   behind?: number
+  mainAhead?: number
+  mainBehind?: number
 }
 
 const BADGE_MAP: Record<string, { label: string; tone: 'emerald' | 'amber' | 'red' | 'sky' | 'zinc'; icon: React.ReactNode }> = {
@@ -78,8 +80,21 @@ export default function GitBoard() {
   const commit = async (withPush = false) => {
     if (!message.trim()) return toast('warn', '请填写提交信息')
     const msg = message.trim()
-    await run('commit', () => api.post('/api/git/commit', { message: msg }), `已提交：${msg}`)
-    if (withPush) await run('push', () => api.post('/api/git/push'), '已推送到远程')
+    let result: { mainOid?: string | null; branchOid?: string | null } | null = null
+    await run('commit', async () => {
+      result = await api.post('/api/git/commit', { message: msg })
+    })
+    if (!result) return
+    const committed = result as { mainOid?: string | null; branchOid?: string | null }
+    toast(
+      'success',
+      committed.mainOid && committed.branchOid
+        ? `已提交类型配置，并同步提交 main 信息：${msg}`
+        : committed.mainOid
+          ? `已提交到 main 信息分支：${msg}`
+          : `已提交：${msg}`,
+    )
+    if (withPush) await run('push', () => api.post('/api/git/push'), '已推送当前类型分支与 main 到远程')
     setMessage('')
   }
 
@@ -137,6 +152,7 @@ export default function GitBoard() {
           <div className="rounded-lg bg-zinc-950/50 p-3">
             <div className="flex items-center gap-1.5 text-xs text-zinc-500"><GitBranch size={12} /> 分支</div>
             <p className="mt-1 font-mono text-sm text-zinc-200">{status.branch || '—'}</p>
+            {status.branch !== 'main' && <p className="mt-1 text-[10px] text-zinc-600">信息数据由 main 统一管理</p>}
           </div>
           <div className="rounded-lg bg-zinc-950/50 p-3">
             <div className="flex items-center gap-1.5 text-xs text-zinc-500"><Cloud size={12} /> 远程</div>
@@ -150,6 +166,9 @@ export default function GitBoard() {
               <Badge tone={(status.ahead || 0) > 0 ? 'amber' : 'zinc'}>领先 {status.ahead || 0}</Badge>
               <Badge tone={(status.behind || 0) > 0 ? 'red' : 'zinc'}>落后 {status.behind || 0}</Badge>
             </div>
+            {status.branch !== 'main' && ((status.mainAhead || 0) > 0 || (status.mainBehind || 0) > 0) && (
+              <p className="mt-1 text-[10px] text-zinc-600">其中 main：领先 {status.mainAhead || 0} / 落后 {status.mainBehind || 0}</p>
+            )}
           </div>
           <div className="rounded-lg bg-zinc-950/50 p-3">
             <div className="flex items-center gap-1.5 text-xs text-zinc-500"><FileEdit size={12} /> 未同步修改</div>
@@ -191,6 +210,7 @@ export default function GitBoard() {
                   return (
                     <div key={f.path} className="flex items-center gap-2 rounded-md bg-zinc-950/50 px-2 py-1.5">
                       <Badge tone={b.tone}>{b.icon}{b.label}</Badge>
+                      {f.shared && <Badge tone="indigo">main 信息</Badge>}
                       <button
                         className="min-w-0 flex-1 truncate text-left font-mono text-xs text-zinc-300 hover:text-indigo-300"
                         onClick={() => viewDiff(f.path)}
@@ -219,7 +239,10 @@ export default function GitBoard() {
                     <GitCommit size={12} className="text-indigo-400" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-zinc-200">{c.message}</p>
+                    <p className="text-sm font-medium text-zinc-200">
+                      {c.message}
+                      {c.source === 'main' && status.branch !== 'main' && <Badge tone="indigo">main 信息</Badge>}
+                    </p>
                     <p className="mt-0.5 text-[11px] text-zinc-600">
                       <span className="font-mono text-indigo-400/80">{c.short}</span> · {c.author} · {relativeTime(c.timestamp)}
                     </p>

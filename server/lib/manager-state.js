@@ -39,6 +39,7 @@ function emptyState(repoPath) {
     tags: [],
     entryNotes: {},
     resumeTypes: {},
+    sharedData: { mainOid: null, branch: null },
     customizer: emptyCustomizerState(),
   }
 }
@@ -106,6 +107,10 @@ function normalize(state, repoPath) {
     tags: Array.isArray(state?.tags) ? state.tags : [],
     entryNotes: state?.entryNotes && typeof state.entryNotes === 'object' ? state.entryNotes : {},
     resumeTypes: state?.resumeTypes && typeof state.resumeTypes === 'object' ? state.resumeTypes : {},
+    sharedData: {
+      mainOid: typeof state?.sharedData?.mainOid === 'string' ? state.sharedData.mainOid : null,
+      branch: typeof state?.sharedData?.branch === 'string' ? state.sharedData.branch : null,
+    },
     customizer: {
       ...emptyCustomizerState(),
       ...(state?.customizer && typeof state.customizer === 'object' ? state.customizer : {}),
@@ -157,6 +162,21 @@ export function deleteResumeTypeMeta(repoPath, name) {
     delete state.resumeTypes[name]
     return state
   })
+}
+
+export function getSharedDataState(repoPath) {
+  return getManagerState(repoPath).sharedData
+}
+
+export function setSharedDataMainOid(repoPath, mainOid, branch = undefined) {
+  const value = typeof mainOid === 'string' && mainOid ? mainOid : null
+  const current = getManagerState(repoPath).sharedData
+  const nextBranch = typeof branch === 'string' ? branch : current.branch || null
+  if (current.mainOid === value && current.branch === nextBranch) return current
+  return updateManagerState(repoPath, (state) => {
+    state.sharedData = { mainOid: value, branch: nextBranch }
+    return state
+  }).sharedData
 }
 
 export function getEntryNote(repoPath, category, id) {

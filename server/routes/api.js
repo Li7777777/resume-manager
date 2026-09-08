@@ -48,6 +48,19 @@ async function withRepositoryOperationLock(repo, task) {
   }
 }
 
+// 单工作区模式下，非 main 分支的共享文件必须先恢复为 main 版本，
+// 否则应用启动或外部切换分支后，信息管理可能短暂读到类型分支旧数据。
+router.use(async (req, res, next) => {
+  const repo = getRepoPath()
+  if (!repo || !gitSvc.isRepo(repo)) return next()
+  try {
+    await withRepositoryOperationLock(repo, () => gitSvc.ensureSharedData(repo))
+    next()
+  } catch (err) {
+    sendError(req, res, err)
+  }
+})
+
 /* ---------- 健康检查 ---------- */
 router.get('/health', (req, res) => {
   const repo = getRepoPath()
@@ -1028,7 +1041,7 @@ router.get('/git/log', async (req, res) => {
   const repo = getRepoPath()
   if (!repo) return res.json({ ok: false, error: '未配置数据仓' })
   try {
-    res.json({ ok: true, commits: await gitSvc.getLog(repo, Number(req.query.limit) || 20) })
+    res.json({ ok: true, commits: await gitSvc.getActivityLog(repo, Number(req.query.limit) || 20) })
   } catch (err) {
     sendError(req, res, err)
   }
@@ -1052,7 +1065,7 @@ router.post('/git/commit', async (req, res) => {
   if (!message || !message.trim()) return res.json({ ok: false, error: '提交信息不能为空' })
   try {
     const oid = await withRepositoryOperationLock(repo, () => gitSvc.commitAll(repo, message.trim(), getSettings()))
-    res.json({ ok: true, oid })
+    res.json({ ok: true, ...oid })
   } catch (err) {
     sendError(req, res, err)
   }
@@ -1086,7 +1099,7 @@ router.post('/git/push', async (req, res) => {
   const settings = getSettings()
   if (!settings.token) return res.json({ ok: false, error: '未配置 GitHub Token（设置页填写）' })
   try {
-    const r = await gitSvc.pushRemote(repo, settings)
+    const r = await withRepositoryOperationLock(repo, () => gitSvc.pushRemote(repo, settings))
     if (r.error) return res.json({ ok: false, error: r.error.message || String(r.error) })
     res.json({ ok: true, pushed: r.pushed, branch: r.branch || null })
   } catch (err) {
@@ -1371,8 +1384,11 @@ router.get('/git/file-at', async (req, res) => {
   const file = String(req.query.path || '').trim()
   if (!/^[0-9a-f]{7,40}$/.test(sha)) return res.json({ ok: false, error: '无效的提交标识' })
   try {
+    if (!/^(data|scripts)\/(?:[^/]+\/)*[^/]+$/.test(file)) {
+      return res.json({ ok: false, error: '仅允许查看 data/ 与 scripts/ 下的文件' })
+    }
     const abs = safeJoin(repo, file)
-    if (!abs.startsWith(path.join(repo, 'data')) && !abs.startsWith(path.join(repo, 'scripts'))) {
+    if (!abs.startsWith(path.join(repo, 'data') + path.sep) && !abs.startsWith(path.join(repo, 'scripts') + path.sep)) {
       return res.json({ ok: false, error: '仅允许查看 data/ 与 scripts/ 下的文件' })
     }
     const content = await gitSvc.readFileAt(repo, sha, file)
@@ -1500,13 +1516,18 @@ function sanitizeCustomizerState(repo, input) {
     for (const section of Array.isArray(value.sections) ? value.sections : []) {
       if (!section || typeof section.key !== 'string' || !categories.includes(section.key) || sectionKeys.has(section.key)) continue
       sectionKeys.add(section.key)
-      if (section.mode === 'all') sections.push({ key: section.key, mode: 'all' })
+      // 章节内自定义条目顺序（定制页拖拽）；空列表不写入
+      const order = [...new Set((Array.isArray(section.order) ? section.order : [])
+        .filter((id) => typeof id === 'string' && id)
+        .slice(0, 500))]
+      const withOrder = order.length ? { order } : {}
+      if (section.mode === 'all') sections.push({ key: section.key, mode: 'all', ...withOrder })
       else if (section.mode === 'ids') {
         const ids = [...new Set((Array.isArray(section.ids) ? section.ids : []).filter((id) => typeof id === 'string' && id).slice(0, 500))]
-        sections.push({ key: section.key, mode: 'ids', ids })
+        sections.push({ key: section.key, mode: 'ids', ids, ...withOrder })
       } else if (section.mode === 'tags') {
         const tags = [...new Set((Array.isArray(section.tags) ? section.tags : []).filter((tag) => typeof tag === 'string' && tag).slice(0, 100))]
-        sections.push({ key: section.key, mode: 'tags', tags })
+        sections.push({ key: section.key, mode: 'tags', tags, ...withOrder })
       }
     }
 
@@ -1609,6 +1630,10 @@ function resolveCustomizedVariant(repo, doc, variant, body) {
       else if (section.mode === 'ids' && Array.isArray(section.ids) && section.ids.length) blocks[section.key] = { ids: [...new Set(section.ids)] }
       else if (section.mode === 'tags' && Array.isArray(section.tags) && section.tags.length) blocks[section.key] = { tags: [...new Set(section.tags)] }
       else continue
+      // 章节内自定义条目顺序（定制页拖拽），随 blocks 写入私有仓供两个组合引擎使用
+      const entryOrder = [...new Set((Array.isArray(section.order) ? section.order : [])
+        .filter((id) => typeof id === 'string' && id))].slice(0, 500)
+      if (entryOrder.length) blocks[section.key].order = entryOrder
       order.push(section.key)
     }
     if (Object.keys(blocks).length === 0) throw new Error('布局为空，请先拖入内容')

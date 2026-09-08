@@ -47,12 +47,12 @@ interface TimelineItem {
 }
 
 const YAML_SNAPSHOT_FILES = [
-  { path: 'data/basics.yml', label: '基础信息' },
-  { path: 'data/work.yml', label: '工作经历' },
-  { path: 'data/education.yml', label: '教育背景' },
-  { path: 'data/projects.yml', label: '项目经历' },
-  { path: 'data/skills.yml', label: '专业技能' },
-  { path: 'scripts/variants.yml', label: '简历类型配置' },
+  { path: 'data/basics.yml', label: '基础信息（main）' },
+  { path: 'data/work.yml', label: '工作经历（main）' },
+  { path: 'data/education.yml', label: '教育背景（main）' },
+  { path: 'data/projects.yml', label: '项目经历（main）' },
+  { path: 'data/skills.yml', label: '专业技能（main）' },
+  { path: 'scripts/variants.yml', label: '类型配置（所选版本）' },
 ]
 
 export default function HistoryPage() {
@@ -299,7 +299,7 @@ export default function HistoryPage() {
                     : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
-                <FileCode2 size={14} /> 数据快照
+                <FileCode2 size={14} /> 配置与信息
               </button>
               <span className="ml-auto flex items-center gap-1.5 text-[11px] text-zinc-600">
                 {selected?.kind === 'github' ? <Cloud size={12} /> : <PackageCheck size={12} />}
@@ -338,7 +338,9 @@ export default function HistoryPage() {
                       <span className="ml-1 text-[10px] text-zinc-600">{file.label}</span>
                     </button>
                   ))}
-                  <p className="mt-2 border-t border-zinc-800 pt-2 text-[10px] leading-relaxed text-zinc-600">数据快照与当前分支时间线中的提交对应。</p>
+                  <p className="mt-2 border-t border-zinc-800 pt-2 text-[10px] leading-relaxed text-zinc-600">
+                    data/* 始终读取 main 的当前信息；scripts/variants.yml 读取所选类型提交。
+                  </p>
                 </div>
                 <div className="min-w-0 flex-1">
                   {yamlLoading ? (
@@ -346,7 +348,7 @@ export default function HistoryPage() {
                   ) : yamlContent !== null ? (
                     <div className="overflow-hidden rounded-md border border-zinc-800"><div className="h-[60vh]"><YamlEditor value={yamlContent} readOnly /></div></div>
                   ) : (
-                    <EmptyState icon={<History size={28} />} title="选择文件查看数据快照" />
+                    <EmptyState icon={<History size={28} />} title="选择文件查看配置或 main 信息" />
                   )}
                 </div>
               </div>
