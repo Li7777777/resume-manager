@@ -1,7 +1,6 @@
-// 设置页：数据仓路径、编译开关、GitHub Token、提交身份
-import React, { useEffect, useState } from 'react'
+// 设置页：数据仓路径、编译开关、GitHub Token、提交身份；所有修改即时自动保存
+import React, { useEffect, useRef, useState } from 'react'
 import {
-  Save,
   FolderGit2,
   KeyRound,
   UserRound,
@@ -11,6 +10,7 @@ import {
   CloudCog,
   CloudUpload,
   CheckCircle2,
+  LoaderCircle,
   ScanSearch,
   ExternalLink,
   Sparkles,
@@ -53,6 +53,10 @@ export default function SettingsPage() {
     status?: { isRepo?: boolean; branch?: string; error?: string }
   } | null>(null)
   const [ready, setReady] = useState(false)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveError, setSaveError] = useState('')
+  const pendingSaveRef = useRef<Partial<Settings> | null>(null)
+  const skipInitialSaveRef = useRef(true)
 
   useEffect(() => {
     loadSettings()
@@ -111,26 +115,66 @@ export default function SettingsPage() {
       .then(setGithubCfg)
       .catch(() => setGithubCfg(null))
 
-  const save = async () => {
-    try {
-      const saved = await patchSettings({
-        repoPath: form.repoPath,
-        token: form.token,
-        gitUsername: form.gitUsername,
-        gitEmail: form.gitEmail,
-        llmBaseUrl: form.llmBaseUrl,
-        llmApiKey: form.llmApiKey,
-        llmModel: form.llmModel,
-      })
-      setForm(saved)
-      toast('success', '设置已保存')
-      setTestResult(null)
-      window.dispatchEvent(new Event('rm-settings-saved'))
-      loadGithubCfg()
-    } catch (e: any) {
-      toast('error', e.message)
+  // ★ 文本配置即时保存：修改停顿 600ms 后自动写入本机（开关类配置见各自“切换即保存”）。
+  // 不回填服务端响应，避免打码后的 Token 覆盖正在输入的内容。
+  useEffect(() => {
+    if (!ready) return
+    if (skipInitialSaveRef.current) {
+      skipInitialSaveRef.current = false
+      return
     }
-  }
+    const payload: Partial<Settings> = {
+      repoPath: form.repoPath,
+      token: form.token,
+      gitUsername: form.gitUsername,
+      gitEmail: form.gitEmail,
+      llmBaseUrl: form.llmBaseUrl,
+      llmApiKey: form.llmApiKey,
+      llmModel: form.llmModel,
+    }
+    pendingSaveRef.current = payload
+    setSaveState('saving')
+    const timer = window.setTimeout(() => {
+      patchSettings(payload)
+        .then(() => {
+          if (pendingSaveRef.current !== payload) return
+          pendingSaveRef.current = null
+          setSaveState('saved')
+          setTestResult(null)
+          window.dispatchEvent(new Event('rm-settings-saved'))
+          loadGithubCfg()
+        })
+        .catch((e: any) => {
+          if (pendingSaveRef.current !== payload) return
+          pendingSaveRef.current = null
+          setSaveState('error')
+          setSaveError(e?.message || String(e))
+          toast('error', `保存失败：${e?.message || e}`)
+        })
+    }, 600)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, form.repoPath, form.token, form.gitUsername, form.gitEmail, form.llmBaseUrl, form.llmApiKey, form.llmModel])
+
+  // 离开页面/刷新前把尚未落盘的修改补发出去，避免 600ms 防抖窗口内丢失
+  useEffect(() => {
+    const flush = () => {
+      const payload = pendingSaveRef.current
+      if (!payload) return
+      pendingSaveRef.current = null
+      void fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {})
+    }
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [])
 
   // ★ 编译开关：切换即自动保存 + 热重载（乐观更新，失败回滚）
   const toggleLocal = async (v: boolean) => {
@@ -564,10 +608,16 @@ gh repo create resume-data --private --source . --remote origin --push`}</pre>
         </div>
       </div>
 
-      <div className="flex justify-end">
-        <Button variant="primary" onClick={save}>
-          <Save size={15} /> 保存设置
-        </Button>
+      <div className="flex items-center justify-end gap-1.5 text-xs text-zinc-500">
+        {saveState === 'saving' ? (
+          <><LoaderCircle size={12} className="animate-spin" /> 正在保存…</>
+        ) : saveState === 'error' ? (
+          <span className="text-red-400">保存失败：{saveError || '未知错误'}</span>
+        ) : saveState === 'saved' ? (
+          <><CheckCircle2 size={12} className="text-emerald-400" /> 修改已自动保存</>
+        ) : (
+          <span>所有修改即时自动保存，无需手动保存</span>
+        )}
       </div>
       <DirPickerModal
         open={dirPickerOpen}
