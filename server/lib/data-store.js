@@ -409,6 +409,11 @@ export function upsertEntry(repoPath, category, entry) {
   const idx = list.findIndex((e) => e.id === id)
   const { notes, ...resumeData } = entry
   const next = { ...resumeData, id }
+  // 图片由专用接口管理，普通编辑（包括旧页面保存）不能覆盖或伪造绑定。
+  if (category === 'awards') {
+    delete next._awardPhotos
+    if (list[idx]?._awardPhotos) next._awardPhotos = list[idx]._awardPhotos
+  }
   setEntryNote(repoPath, category, id, notes)
   if (idx >= 0) {
     const { notes: ignoredCurrentNotes, ...currentResumeData } = list[idx]

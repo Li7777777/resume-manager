@@ -133,6 +133,20 @@ summary:              # 字符串数组或字符串（markdown 列表）
   keywords: [技术写作]
 ```
 
+### awards.yml 的证书图片
+
+在「信息管理 → 获奖情况」中保存奖项后，点击卡片上的「绑定证书图片」。每项可绑定多张 JPG 或 PNG 图片（单张最多 12 MB），首张用于列表预览。材料名称可区分证书、公示名单、获奖证明等。
+
+```yaml
+- id: example-award
+  name: 示例竞赛一等奖
+  _awardPhotos:
+    - file: assets/awards/example-award/<图片内容的 SHA-256>.jpg
+      label: 获奖证书
+```
+
+图片随私有仓的 `assets/` 同步，管理端按奖项 ID 和文件名查找。普通条目编辑保留绑定。更换、移除图片或删除奖项时，仅清理对应的仓内副本，历史 Git 版本仍可能含有图片。原件和旧版 `_data.evidence` 来源索引保持独立，接口不读取索引中的本机路径。`_awardPhotos` 由管理端维护，组稿时剥除。
+
 ## 4. 简历类型配置（scripts/variants.yml）
 
 每个 `variants` 条目是一个简历类型的组稿规则。展示名与 `resume/<type>` 分支映射由管理端保存在本机；私有仓只保留会影响简历输出的内容选择、模板和布局。职业头衔与个人简介统一读取 `data/basics.yml`，不再按类型覆盖。

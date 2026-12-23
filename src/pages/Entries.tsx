@@ -36,6 +36,7 @@ import type { Category, Entry } from '../types'
 import { useToast } from '../toast'
 import { Card, Button, Modal, Field, Input, Textarea, Select, TagChip, TagInput, EmptyState, Spinner } from '../components/ui'
 import ProfilePhotoCropper from '../components/ProfilePhotoCropper'
+import { AwardPhotoDialog, AwardPhotoRow } from '../components/AwardPhotos'
 import { inspectPhotoFile, loadPhotoImage, MAX_SOURCE_PHOTO_BYTES } from '../lib/profile-photo-crop'
 
 // 学位与技能等级：显示中文、存储 YAMLResume schema 英文枚举（翻译会导致简历校验失败）
@@ -87,6 +88,7 @@ const CAT_ICONS: Record<string, React.ReactNode> = {
   education: <GraduationCap size={14} />,
   projects: <FolderKanban size={14} />,
   skills: <Wrench size={14} />,
+  awards: <Award size={14} />,
   certificates: <Award size={14} />,
   interests: <Heart size={14} />,
 }
@@ -220,6 +222,7 @@ export default function Entries() {
   const [filterTag, setFilterTag] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Entry | null>(null)
+  const [photoAward, setPhotoAward] = useState<Entry | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [manageOpen, setManageOpen] = useState(false)
   const [tagManageOpen, setTagManageOpen] = useState(false)
@@ -394,6 +397,7 @@ export default function Entries() {
       return parts.join(' · ')
     }
     if (category === 'skills') return (LEVEL_LABELS[(e.level as string) || ''] || (e.level as string) || '') as string
+    if (category === 'awards') return String(e.description || '')
     if (category === 'certificates') return e.issuer as string
     return ''
   }
@@ -544,7 +548,7 @@ export default function Entries() {
                   <div className="flex min-w-0 flex-1 items-start gap-1.5">
                     {canSort && <GripVertical size={14} className="mt-0.5 shrink-0 text-zinc-600" />}
                     <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-sm font-semibold text-zinc-100">{titleOf(e)}</h4>
+                      <h4 className={`${category === 'awards' ? 'break-words' : 'truncate'} text-sm font-semibold text-zinc-100`}>{titleOf(e)}</h4>
                       {subOf(e) && <p className="mt-0.5 truncate text-xs text-zinc-500">{subOf(e)}</p>}
                     </div>
                   </div>
@@ -575,6 +579,7 @@ export default function Entries() {
                   ))}
                 </div>
               )}
+              {category === 'awards' && e.id && <AwardPhotoRow entry={e} onOpen={() => setPhotoAward(e)} />}
               {category === 'work' && (e.achievements as any[])?.length > 0 && (
                 <div className="mt-2.5 flex items-center gap-1.5 border-t border-zinc-800/70 pt-2 text-[11px] text-zinc-600">
                   <ListChecks size={12} />
@@ -585,6 +590,19 @@ export default function Entries() {
           ))}
           </div>
         </>
+      )}
+
+      {photoAward && (
+        <AwardPhotoDialog
+          entry={photoAward}
+          onClose={() => setPhotoAward(null)}
+          onChange={updated => {
+            setPhotoAward(updated)
+            setAll((prev: Record<string, Entry[]>) => ({
+              ...prev, awards: prev.awards.map(e => e.id === updated.id ? updated : e),
+            }))
+          }}
+        />
       )}
 
       {/* 新增/编辑弹窗 */}
@@ -1383,6 +1401,7 @@ function EntryModal({
   return (
     <Modal open title={entry.id ? '编辑条目' : '新增条目'} onClose={onClose} wide>
       <div className="space-y-4">
+        {category === 'awards' && <p className="text-xs text-zinc-400">保存后，可在获奖卡片上绑定或管理证书图片。</p>}
         {(FIELDS[category as Category] || GENERIC_FIELDS).map((f) => (
           f.type === 'markdown' ? (
             category === 'projects' && f.key === 'summary' ? (

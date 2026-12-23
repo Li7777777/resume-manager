@@ -16,7 +16,7 @@ const MAX_PHOTO_PIXELS = 50_000_000
 const MAX_PHOTO_SIDE = 16_000
 const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
 
-function safeRepoFile(repo, relative) {
+export function safeRepoFile(repo, relative) {
   const root = path.resolve(repo)
   const absolute = path.resolve(root, relative)
   if (!absolute.startsWith(root + path.sep)) throw new Error('证件照路径不在数据仓内')
@@ -24,8 +24,8 @@ function safeRepoFile(repo, relative) {
   const rootReal = fs.realpathSync(root)
   let current = absolute
   while (current !== root) {
-    if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) {
-      throw new Error('证件照目录不能使用符号链接或目录联接')
+    if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error('图片目录不能使用符号链接或目录联接')
     }
     const parent = path.dirname(current)
     if (parent === current) break

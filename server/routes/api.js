@@ -18,6 +18,7 @@ import { recordBuild, listBuilds } from '../lib/build-history.js'
 import { TEMPLATES, ENGINE_LABELS } from '../lib/templates.js'
 import { deleteProfilePhoto, recoverProfilePhotoTransactions, replaceProfilePhoto, resolveProfilePhoto } from '../lib/profile-photo.js'
 import { getFontOptionsPayload, normalizeFontSettings } from '../lib/font-options.js'
+import { discardAwardCopies, MAX_AWARD_PHOTO_BYTES, readAwardPhoto, updateAwardPhoto } from '../lib/award-photos.js'
 
 const router = express.Router()
 const TEMPLATE_DIR = path.resolve('templates/private-repo')
@@ -47,6 +48,24 @@ async function withRepositoryOperationLock(repo, task) {
     if (repositoryOperationLocks.get(key) === current) repositoryOperationLocks.delete(key)
   }
 }
+
+// 列表加载时已经同步工作区。图片按内容寻址，避免每张缩略图重复遍历整个 Git 仓库。
+router.get('/entries/awards/:id/photos/:name', (req, res) => {
+  try {
+    const repo = getRepoPath()
+    const image = repo && readAwardPhoto(repo, req.params.id, req.params.name)
+    if (!image) return res.status(404).json({ ok: false, error: '未找到该奖项的图片' })
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    })
+    res.type(image.mime).send(image.bytes)
+  } catch (err) {
+    sendError(req, res, err)
+  }
+})
 
 // 单工作区模式下，非 main 分支的共享文件必须先恢复为 main 版本，
 // 否则应用启动或外部切换分支后，信息管理可能短暂读到类型分支旧数据。
@@ -610,6 +629,24 @@ router.post('/tags/sub-delete', (req, res) => {
 })
 
 /* ---------- 信息条目 ---------- */
+const awardPhotoBody = express.raw({ type: ['image/jpeg', 'image/png'], limit: MAX_AWARD_PHOTO_BYTES })
+
+async function changeAwardPhoto(req, res) {
+  const repo = getRepoPath()
+  if (!repo) return res.status(400).json({ ok: false, error: '未配置数据仓' })
+  try {
+    const change = req.method === 'DELETE'
+      ? { remove: req.params.name }
+      : { bytes: req.body, label: req.query.label, replace: req.query.replace }
+    const entry = await withRepositoryOperationLock(repo, () => updateAwardPhoto(repo, req.params.id, change))
+    res.json({ ok: true, entry })
+  } catch (err) {
+    sendError(req, res, err)
+  }
+}
+router.post('/entries/awards/:id/photos', awardPhotoBody, changeAwardPhoto)
+router.delete('/entries/awards/:id/photos/:name', changeAwardPhoto)
+
 const profilePhotoBody = express.raw({ type: ['image/jpeg', 'image/png'], limit: '4mb' })
 
 router.get('/entries/basics/photo', (req, res) => {
@@ -716,8 +753,10 @@ router.delete('/entries/:cat/:id', (req, res) => {
   const repo = getRepoPath()
   if (!repo) return res.json({ ok: false, error: '未配置数据仓' })
   try {
+    const award = req.params.cat === 'awards' && store.getEntry(repo, 'awards', req.params.id)
     const deleted = store.deleteEntry(repo, req.params.cat, req.params.id)
     if (!deleted) return res.json({ ok: false, error: '未找到该条目，可能已删除' })
+    if (award) discardAwardCopies(repo, award)
     res.json({ ok: true })
   } catch (err) {
     sendError(req, res, err)
